@@ -78,7 +78,7 @@ jobs:
         uses: actions/upload-artifact@v7
         with:
           name: cibw-wheel-${{ matrix.pyver }}-${{ matrix.build }}
-          path: ./wheelhouse/spt3g*.whl
+          path: ./wheelhouse/sospt3g*.whl
 
   build_sdist:
     name: Build source distribution
