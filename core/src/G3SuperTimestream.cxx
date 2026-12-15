@@ -1,5 +1,8 @@
+#include <pybindings.h>
+#include <serialization.h>
+#include <container_pybindings.h>
 #include <G3Logging.h>
-#include <G3Timestream.h>
+#include <G3SuperTimestream.h>
 
 #include <cereal/archives/portable_binary.hpp>
 #include <cereal/types/string.hpp>
@@ -11,36 +14,36 @@
   G3TimestreamMap.  This class is only visible to the serialization library.
 */
 
-class G3SuperTimestream : public G3TimestreamMap {
-private:
-	G3SuperTimestream() {};
+// class G3SuperTimestream : public G3TimestreamMap {
+// private:
+// 	G3SuperTimestream() {};
 
-	friend class cereal::access;
+// 	friend class cereal::access;
 
-	template <class A> void load(A &ar, unsigned v) {
-		log_fatal("Library missing FLAC or BZip2 compression");
-	}
+// 	template <class A> void load(A &ar, unsigned v) {
+// 		log_fatal("Library missing FLAC or BZip2 compression");
+// 	}
 
-	template <class A> void save(A &ar, unsigned v) const {
-		log_fatal("Convert to G3TimestreamMap to serialize");
-	}
+// 	template <class A> void save(A &ar, unsigned v) const {
+// 		log_fatal("Convert to G3TimestreamMap to serialize");
+// 	}
 
-	SET_LOGGER("G3SuperTimestream");
-};
+// 	SET_LOGGER("G3SuperTimestream");
+// };
 
-namespace cereal {
-	// Convert to G3TimestreamMap before handing off to the user
-	namespace detail {
-		template <> inline std::shared_ptr<void>
-		PolymorphicCasters::upcast(std::shared_ptr<G3SuperTimestream> const & dptr,
-		    std::type_info const & baseInfo) {
-			return PolymorphicCasters::upcast(
-			    std::make_shared<G3TimestreamMap>(*dptr), baseInfo);
-		}
-	}
-}
+// namespace cereal {
+// 	// Convert to G3TimestreamMap before handing off to the user
+// 	namespace detail {
+// 		template <> inline std::shared_ptr<void>
+// 		PolymorphicCasters::upcast(std::shared_ptr<G3SuperTimestream> const & dptr,
+// 		    std::type_info const & baseInfo) {
+// 			return PolymorphicCasters::upcast(
+// 			    std::make_shared<G3TimestreamMap>(*dptr), baseInfo);
+// 		}
+// 	}
+// }
 
-G3_SPLIT_SERIALIZABLE(G3SuperTimestream, 0);
+// G3_SPLIT_SERIALIZABLE(G3SuperTimestream, 0);
 
 // Everything below is just the deserialization implementation, largely copied
 // wholesale from the simonsobs/so3g library, and rearranged to handle decompression
@@ -451,6 +454,84 @@ void G3SuperTimestream::load(cereal::PortableBinaryInputArchive &ar, unsigned v)
 
 	} // omp parallel
 }
+
+
+G3_SPLIT_SERIALIZABLE(G3SuperTimestream, 0);
+
+
+PYBINDINGS("core", scope) {
+
+	register_map<G3SuperTimestream, G3FrameObject>(scope, "G3SuperTimestream",
+	    py::buffer_protocol(), "2D array with shape (n_dets, n_samps) along with the vector of associated timestamps (n_samps), and the vector of channel names (n_dets).  Serializes with lossless compression of int32 and int64, and controllable quantization and compression of float32 and float64.")
+	    .def(py::init(&G3Timestream::G3TimestreamPythonHelpers::tsmap_from_python),
+	         py::arg("keys"), py::arg("data"), py::arg("start")=G3Time(0),
+	         py::arg("stop")=G3Time(0), py::arg("units")=py::none(),
+	         py::arg("compression_level")=0, py::arg("copy_data")=true, py::arg("bit_depth")=32,
+	         "Create a timestream map from a numpy array. "
+	         "Each row of the 2D input array will correspond to a single timestream, with "
+	         "the key set to the correspondingly-indexed entry of <keys>. If <copy_data> "
+	         "is True (default), the data will be copied into the output data structure. "
+	         "If False, the timestream map will provide a view into the given numpy array.")
+	    .def(py::init(&G3Timestream::G3TimestreamPythonHelpers::tsmap_from_iterable),
+	         py::arg("keys"), py::arg("data"), py::arg("start")=G3Time(0),
+	         py::arg("stop")=G3Time(0), py::arg("units")=py::none(),
+	         py::arg("compression_level")=0, py::arg("bit_depth")=32,
+	         "Create a timestream map from a numeric python iterable. "
+	         "Each row of the 2D input array will correspond to a single timestream, with "
+	         "the key set to the correspondingly-indexed entry of <keys>.")
+	    .def_buffer(&G3Timestream::G3TimestreamPythonHelpers::tsmap_buffer_info)
+	    .def(g3frameobject_picklesuite<G3TimestreamMap>())
+	    .def("CheckAlignment", &G3TimestreamMap::CheckAlignment)
+	    .def("Compactify", &G3TimestreamMap::Compactify,
+	       "If member timestreams are stored non-contiguously, repack all "
+	       "data into a contiguous block. Requires timestreams be aligned "
+	       "and the same data type. Done implicitly by numpy.asarray().")
+	    .def("SetFLACCompression", &G3TimestreamMap::SetFLACCompression,
+	      "Pass True to turn on FLAC compression when serialized. "
+	      "FLAC compression only works if the timestreams are in units of "
+	      "counts.")
+	    .def("SetFLACBitDepth", &G3TimestreamMap::SetFLACBitDepth,
+	      "Change the bit depth for FLAC compression, may be 24 or 32 "
+	      "(default, requires version 1.4+).")
+	    .def_property("start", &G3TimestreamMap::GetStartTime,
+	      &G3TimestreamMap::SetStartTime,
+	      "Time of the first sample in the time stream")
+	    .def_property("stop", &G3TimestreamMap::GetStopTime,
+	      &G3TimestreamMap::SetStopTime,
+	      "Time of the final sample in the time stream")
+	    .def_property_readonly("sample_rate", &G3TimestreamMap::GetSampleRate,
+	      "Computed sample rate of the timestream.")
+	    .def_property_readonly("n_samples", &G3TimestreamMap::NSamples,
+	      "Number of samples in the timestream. Equivalent to the length "
+	      "of one of the timestreams.")
+	    .def_property("units", &G3TimestreamMap::GetUnits,
+	      &G3TimestreamMap::SetUnits,
+	      "Units of the data in the timestream, stored as one of the "
+	      "members of core.G3TimestreamUnits.")
+	    .def_property("compression_level", &G3TimestreamMap::GetFLACCompression,
+	      &G3TimestreamMap::SetFLACCompression,
+	      "Level of FLAC compression used for this timestream map. "
+	      "This can only be non-zero if the timestream is in units of counts.")
+	    .def_property("bit_depth", &G3TimestreamMap::GetFLACBitDepth,
+	      &G3TimestreamMap::SetFLACBitDepth,
+	      "Bit depth of FLAC compression used for this timestream map.")
+	    .def_property_readonly("elapsed", &G3TimestreamMap_elapsed,
+	      "Compute elapsed time array for samples")
+	    .def_property_readonly("times", &G3TimestreamMap_times,
+	      "Compute time vector for samples")
+	    .def("_cvar", &G3TimestreamMap_var, py::arg("ddof")=0)
+	    .def("_cstd", &G3TimestreamMap_std, py::arg("ddof")=0)
+	;
+}
+
+
+
+
+	G3SuperTimestream(const G3VectorString &names_, const G3VectorTime &times_,
+			  const bp::object &data);
+	G3SuperTimestream(const G3VectorString &names_, const G3VectorTime &times_,
+			  const bp::object &data_, const std::vector<double> &quanta_);
+
 
 #endif
 
